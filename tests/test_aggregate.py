@@ -74,3 +74,34 @@ def test_create_player_metrics_empty():
     empty_df = pd.DataFrame()
     result = create_player_metrics(empty_df)
     assert result.empty
+
+
+def test_create_player_metrics_excludes_penalty_shootout():
+    """Valida que la tanda de penaltis (period 5) no suma xG, pero la prórroga sí."""
+    base = {"type": "Shot", "shot_statsbomb_xg": 0.78}
+    mock_events = pd.DataFrame(
+        [
+            # Penalti de Mbappé en tiempo reglamentario: cuenta
+            {**base, "id": "1", "period": 2, "team": "France", "player": "Mbappé"},
+            # Penalti de Mbappé en la prórroga: cuenta
+            {**base, "id": "2", "period": 4, "team": "France", "player": "Mbappé"},
+            # Penalti de Mbappé en la tanda: no cuenta
+            {**base, "id": "3", "period": 5, "team": "France", "player": "Mbappé"},
+            # Tchouaméni solo da un pase y tira en la tanda: xG = 0
+            {
+                "id": "4",
+                "type": "Pass",
+                "period": 1,
+                "team": "France",
+                "player": "Tchouaméni",
+                "pass_outcome": None,
+            },
+            {**base, "id": "5", "period": 5, "team": "France", "player": "Tchouaméni"},
+        ]
+    )
+
+    gold_df = create_player_metrics(mock_events).set_index("player")
+
+    assert gold_df.loc["Mbappé", "total_xg"] == 1.56  # 0.78 + 0.78
+    assert gold_df.loc["Tchouaméni", "total_xg"] == 0.0
+    assert gold_df.loc["Tchouaméni", "total_passes"] == 1

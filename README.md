@@ -1,9 +1,7 @@
-# ⚽ Football Event Data Pipeline (Medallion Architecture)
+# ⚽ Football Event Data Pipeline
 
 ![CI Pipeline](https://img.shields.io/github/actions/workflow/status/Pablooca/sports-data-pipeline/ci.yml?branch=main&label=CI%20Pipeline&logo=github)
-![Python Version](https://img.shields.io/badge/python-3.10%20%7C%203.11-blue?logo=python)
 ![Code Style](https://img.shields.io/badge/code%20style-black-000000.svg)
-![License](https://img.shields.io/badge/license-MIT-green)
 
 [Español](#español) | [English](#english)
 
@@ -11,216 +9,158 @@
 
 ## Español
 
-### 📌 Tabla de Contenidos
-- [Descripción General](#descripción-general)
-- [Arquitectura y Flujo de Datos](#-arquitectura-y-flujo-de-datos)
-- [Explicación de Capas e Infraestructura](#-explicación-de-capas-e-infraestructura)
-- [Data Quality y Gobernanza](#-data-quality-y-gobernanza)
-- [Resultado Final (Capa Gold)](#-resultado-final-capa-gold)
-- [Tecnologías Utilizadas](#-tecnologías-utilizadas)
-- [Instalación y Ejecución](#-instalación-y-ejecución)
+Pipeline ETL en Python que descarga los eventos de un partido de fútbol desde StatsBomb Open Data y genera dos tablas en Parquet: los tiros limpios (**Silver**) y las métricas de pase y xG por jugador (**Gold**).
 
----
-
-### Descripción General
-Pipeline ETL profesional desarrollado en Python para la ingesta, limpieza, modelado y agregación de datos de eventos futbolísticos (StatsBomb Open Data) aplicando la arquitectura Medallion (**Bronze**, **Silver** y **Gold**).
-
----
-
-### 📐 Arquitectura y Flujo de Datos
+### Cómo funciona
 
 ```text
-┌────────────────┐      ┌─────────────────────────┐      ┌───────────────────────────┐      ┌─────────────────────────────┐
-│  StatsBomb API │ ───> │  Bronze Layer (Raw)     │ ───> │  Silver Layer (Clean)     │ ───> │  Gold Layer (Analytics)     │
-│  (Event Data)  │      │  Apache Parquet (Raw)   │      │  Decoupled Coordinates    │      │  Player Performance Metrics │
-└────────────────┘      └─────────────────────────┘      └───────────────────────────┘      └─────────────────────────────┘
+StatsBomb Open Data ──> extract.py ──┬──> transform.py ──> *_silver.parquet  (tiros)
+                                     └──> aggregate.py ──> *.parquet         (métricas por jugador)
 ```
 
----
+1. **Extracción** (`src/extract.py`): descarga con `statsbombpy` todos los eventos de un partido a partir de su `match_id`. Los datos crudos se procesan en memoria y no se guardan en disco.
+2. **Silver** (`src/transform.py`): se queda solo con los tiros, selecciona las columnas principales (identificador, minuto, segundo, equipo, jugador, xG y resultado) y separa la posición `[x, y]` en `x_coord` e `y_coord`. Incluye los tiros de la tanda de penaltis.
+3. **Gold** (`src/aggregate.py`): calcula por jugador los pases totales, los pases completados, el porcentaje de acierto y el xG acumulado.
+4. **Carga** (`src/load.py`): guarda cada tabla en Parquet y lanza un error si está vacía.
 
-### 🧱 Explicación de Capas e Infraestructura
+**Criterio del xG:** cuenta el tiempo reglamentario y la prórroga, incluidos los penaltis pitados durante el juego. La tanda de penaltis (`period == 5`) queda fuera.
 
-1. **Capa Bronze (Ingesta Cruda):** 
-   * Ingesta automatizada de partidos y eventos mediante la API de StatsBomb.
-   * Persistencia en formato binario **Apache Parquet** para optimizar compresión e I/O.
-   * Preservación del esquema original sin modificaciones para auditoría y trazabilidad.
+### Ejemplo de salida (Gold)
 
-2. **Capa Silver (Limpieza y Modelado):**
-   * Normalización de estructuras anidadas y tipado de datos.
-   * Descomposición de vectores de localización `[x, y]` en coordenadas individuales para eventos de inicio y fin (pases y tiros).
-   * Filtrado y estructuración de atributos analíticos clave (`match_id`, `player`, `type`, `pass_outcome`).
+Final del Mundial 2022, Argentina - Francia (`match_id` 3869685). Los cinco jugadores con más xG; el archivo generado incluye a todos, ordenados por número de pases.
 
-3. **Capa Gold (Agregación de Negocio):**
-   * Modelado analítico orientado a *scouting* y análisis táctico.
-   * Generación de métricas avanzadas: pases completados, pases al último tercio rival, precisión de pase (%) y *Expected Goals* (xG) acumulados por jugador.
-   * Preparación de esquemas optimizados para consumo en herramientas BI (Power BI/Tableau) o modelos de Machine Learning.
+| `team` | `player` | `total_passes` | `successful_passes` | `pass_accuracy_pct` | `total_xg` |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| France | Kylian Mbappé Lottin | 27 | 19 | 70.37 | 1.78 |
+| Argentina | Lionel Andrés Messi Cuccittini | 60 | 49 | 81.67 | 1.46 |
+| Argentina | Lautaro Javier Martínez | 7 | 5 | 71.43 | 0.58 |
+| Argentina | Ángel Fabián Di María Hernández | 29 | 25 | 86.21 | 0.41 |
+| France | Randal Kolo Muani | 15 | 11 | 73.33 | 0.37 |
 
-4. **DataOps y Calidad de Código:**
-   * Pruebas unitarias integradas con **Pytest**.
-   * Integración Continua (CI) mediante **GitHub Actions** para formateo (**Black**) y linter (**Flake8**) en cada *Pull Request*.
+### Instalación
 
----
+```bash
+git clone https://github.com/Pablooca/sports-data-pipeline.git
+cd sports-data-pipeline
+python -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+pip install -e .
+```
 
-### 🛡️ Data Quality y Gobernanza
-* **Validación de Límites del Campo:** Verificación de coordenadas dentro del rango oficial de StatsBomb ($0 \le x \le 120$, $0 \le y \le 80$).
-* **Integridad Referencial:** Control estricto de nulos en identificadores clave (`match_id`, `player`, `event_id`).
-* **Calidad de Código en CI/CD:** Ejecución automática de linters (`flake8`) y formateadores (`black`) en el flujo de integración de GitHub.
+### Uso
 
----
+```bash
+# Partido por defecto: final del Mundial 2022
+python -m src.pipeline
 
-### 📊 Resultado Final (Capa Gold)
+# Otro partido de StatsBomb Open Data y otra ruta de salida
+python -m src.pipeline --match-id <MATCH_ID> --output data/processed/partido.parquet
+```
 
-Ejemplo del dataset analítico generado tras la ejecución del pipeline:
+Por defecto se crean `data/processed/gold_metrics.parquet` y `data/processed/gold_metrics_silver.parquet`.
 
-| Team | Player | Total Passes | Successful Passes | Final Third Passes | Total xG | Pass Accuracy (%) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| FC Barcelona | Lionel Messi | 68 | 59 | 14 | 0.84 | 86.76% |
-| FC Barcelona | Frenkie de Jong | 82 | 77 | 9 | 0.05 | 93.90% |
-| Real Madrid | Luka Modrić | 71 | 64 | 11 | 0.12 | 90.14% |
+Con Docker:
 
----
+```bash
+docker compose up --build
+```
 
-### 🛠️ Tecnologías Utilizadas
+### Tests y calidad
 
-* **Lenguaje:** Python 3.10+
-* **Procesamiento de Datos:** Pandas, PyArrow, StatsBombPy
-* **Testing & Calidad:** Pytest, Black, Flake8
-* **Automatización & CI/CD:** GitHub Actions
-* **Formato de Almacenamiento:** Apache Parquet
+```bash
+pytest
+```
 
----
+GitHub Actions ejecuta Black, Flake8 y Pytest en cada push a `main` y en cada pull request.
 
-### 🚀 Instalación y Ejecución
+### Limitaciones
 
-1. **Clonar el repositorio:**
-   ```bash
-   git clone https://github.com/Pablooca/sports-data-pipeline.git
-   cd sports-data-pipeline
-   ```
+- Procesa un partido por ejecución.
+- No calcula minutos jugados ni métricas por 90 minutos.
 
-2. **Crear entorno virtual e instalar dependencias:**
-   ```bash
-   python -m venv venv
-   source venv/bin/activate
-   pip install -r requirements.txt
-   pip install -e .
-   ```
+### Tecnologías
 
-3. **Ejecutar el pipeline:**
-   ```bash
-   python main.py
-   ```
+Python, Pandas, PyArrow, statsbombpy, Pytest, Black, Flake8, Docker y GitHub Actions.
 
-4. **Ejecutar suite de pruebas:**
-   ```bash
-   pytest
-   ```
+Datos: [StatsBomb Open Data](https://github.com/statsbomb/open-data).
 
 ---
 
 ## English
 
-### 📌 Table of Contents
-- [Overview](#overview)
-- [Architecture and Data Flow](#-architecture-and-data-flow)
-- [Layer & Infrastructure Breakdown](#-layer--infrastructure-breakdown)
-- [Data Quality & Governance](#-data-quality--governance)
-- [Expected Output (Gold Layer)](#-expected-output-gold-layer)
-- [Tech Stack](#-tech-stack)
-- [Getting Started](#-getting-started)
+Python ETL pipeline that downloads the events of a football match from StatsBomb Open Data and produces two Parquet tables: cleaned shots (**Silver**) and passing and xG metrics per player (**Gold**).
 
----
-
-### Overview
-Professional ETL pipeline built in Python to ingest, clean, transform, and aggregate football event data (StatsBomb Open Data) following the Medallion Architecture (**Bronze**, **Silver**, and **Gold**).
-
----
-
-### 📐 Architecture and Data Flow
+### How it works
 
 ```text
-┌────────────────┐      ┌─────────────────────────┐      ┌───────────────────────────┐      ┌─────────────────────────────┐
-│  StatsBomb API │ ───> │  Bronze Layer (Raw)     │ ───> │  Silver Layer (Clean)     │ ───> │  Gold Layer (Analytics)     │
-│  (Event Data)  │      │  Apache Parquet (Raw)   │      │  Decoupled Coordinates    │      │  Player Performance Metrics │
-└────────────────┘      └─────────────────────────┘      └───────────────────────────┘      └─────────────────────────────┘
+StatsBomb Open Data ──> extract.py ──┬──> transform.py ──> *_silver.parquet  (shots)
+                                     └──> aggregate.py ──> *.parquet         (player metrics)
 ```
 
----
+1. **Extract** (`src/extract.py`): uses `statsbombpy` to download every event of a match from its `match_id`. Raw data is processed in memory and is not saved to disk.
+2. **Silver** (`src/transform.py`): keeps only the shots, selects the main columns (identifier, minute, second, team, player, xG, and outcome), and splits the `[x, y]` location into `x_coord` and `y_coord`. Penalty shootout shots are included.
+3. **Gold** (`src/aggregate.py`): calculates total passes, completed passes, pass accuracy, and accumulated xG for each player.
+4. **Load** (`src/load.py`): saves each table as Parquet and raises an error if it is empty.
 
-### 🧱 Layer & Infrastructure Breakdown
+**How xG is counted:** regular time and extra time count, including penalties awarded during play. The penalty shootout (`period == 5`) is excluded.
 
-1. **Bronze Layer (Raw Ingestion):**
-   * Automated extraction of matches and event logs via StatsBomb API.
-   * Storage in binary **Apache Parquet** format to optimize compression and I/O operations.
-   * Preserves raw schema integrity for auditability and full data traceability.
+### Sample output (Gold)
 
-2. **Silver Layer (Cleaning & Transformation):**
-   * Normalization of nested JSON structures and data type casting.
-   * Spatial decomposition of `[x, y]` location vectors into individual coordinates for pass and shot events.
-   * Filtering and structuring of key analytical attributes (`match_id`, `player`, `type`, `pass_outcome`).
+2022 World Cup final, Argentina vs France (`match_id` 3869685). These are the five players with the highest xG; the generated file includes every player, sorted by number of passes.
 
-3. **Gold Layer (Business Aggregation):**
-   * Domain-driven modeling tailored for tactical analysis and scouting workflows.
-   * Computation of advanced metrics: completed passes, final-third entries, pass accuracy (%), and cumulative Expected Goals (xG) per player.
-   * Optimized tables ready for BI tools (Power BI/Tableau) or downstream Machine Learning models.
+| `team` | `player` | `total_passes` | `successful_passes` | `pass_accuracy_pct` | `total_xg` |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| France | Kylian Mbappé Lottin | 27 | 19 | 70.37 | 1.78 |
+| Argentina | Lionel Andrés Messi Cuccittini | 60 | 49 | 81.67 | 1.46 |
+| Argentina | Lautaro Javier Martínez | 7 | 5 | 71.43 | 0.58 |
+| Argentina | Ángel Fabián Di María Hernández | 29 | 25 | 86.21 | 0.41 |
+| France | Randal Kolo Muani | 15 | 11 | 73.33 | 0.37 |
 
-4. **DataOps & Code Quality:**
-   * Unit testing suite implemented with **Pytest**.
-   * Continuous Integration (CI) pipeline via **GitHub Actions** running automated linting (**Flake8**) and code formatting (**Black**).
+### Installation
 
----
+```bash
+git clone https://github.com/Pablooca/sports-data-pipeline.git
+cd sports-data-pipeline
+python -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+pip install -e .
+```
 
-### 🛡️ Data Quality & Governance
-* **Pitch Coordinate Bounds:** Validation of spatial data within official StatsBomb pitch boundaries ($0 \le x \le 120$, $0 \le y \le 80$).
-* **Null Pointer Prevention:** Strict integrity checks on primary keys (`match_id`, `player`, `event_id`).
-* **CI/CD Quality Gates:** Automated execution of linters (`flake8`) and code formatters (`black`) on GitHub PR events.
+### Usage
 
----
+```bash
+# Default match: 2022 World Cup final
+python -m src.pipeline
 
-### 📊 Expected Output (Gold Layer)
+# Another StatsBomb Open Data match and output path
+python -m src.pipeline --match-id <MATCH_ID> --output data/processed/match.parquet
+```
 
-Sample output dataset generated by the pipeline execution:
+By default it creates `data/processed/gold_metrics.parquet` and `data/processed/gold_metrics_silver.parquet`.
 
-| Team | Player | Total Passes | Successful Passes | Final Third Passes | Total xG | Pass Accuracy (%) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| FC Barcelona | Lionel Messi | 68 | 59 | 14 | 0.84 | 86.76% |
-| FC Barcelona | Frenkie de Jong | 82 | 77 | 9 | 0.05 | 93.90% |
-| Real Madrid | Luka Modrić | 71 | 64 | 11 | 0.12 | 90.14% |
+With Docker:
 
----
+```bash
+docker compose up --build
+```
 
-### 🛠️ Tech Stack
+### Tests and code quality
 
-* **Language:** Python 3.10+
-* **Data Processing:** Pandas, PyArrow, StatsBombPy
-* **Testing & Quality:** Pytest, Black, Flake8
-* **CI/CD & Automation:** GitHub Actions
-* **Storage Format:** Apache Parquet
+```bash
+pytest
+```
 
----
+GitHub Actions runs Black, Flake8, and Pytest on every push to `main` and on every pull request.
 
-### 🚀 Getting Started
+### Limitations
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/Pablooca/sports-data-pipeline.git
-   cd sports-data-pipeline
-   ```
+- Processes one match per run.
+- Does not calculate minutes played or per-90 metrics.
 
-2. **Set up virtual environment & dependencies:**
-   ```bash
-   python -m venv venv
-   source venv/bin/activate
-   pip install -r requirements.txt
-   pip install -e .
-   ```
+### Tech stack
 
-3. **Run the ETL pipeline:**
-   ```bash
-   python main.py
-   ```
+Python, Pandas, PyArrow, statsbombpy, Pytest, Black, Flake8, Docker, and GitHub Actions.
 
-4. **Run unit tests:**
-   ```bash
-   pytest
-   ```
+Data: [StatsBomb Open Data](https://github.com/statsbomb/open-data).

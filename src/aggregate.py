@@ -47,6 +47,10 @@ def create_player_metrics(df_events: pd.DataFrame) -> pd.DataFrame:
     # 2. Métricas de Tiros (xG)
     shots = df_events[df_events["type"] == "Shot"].copy()
 
+    # La tanda de penaltis (period 5 en StatsBomb) no forma parte del xG del partido
+    if "period" in shots.columns:
+        shots = shots[shots["period"] != 5]
+
     if not shots.empty and "shot_statsbomb_xg" in shots.columns:
         xg_stats = (
             shots.groupby(["team", "player"])
